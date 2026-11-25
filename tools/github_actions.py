@@ -166,3 +166,34 @@ def get_workflow_job_logs(job_id, repo):
         return "No log content was returned for this job"
     
     return logs
+
+def check_repository_access(repo):
+    """Verify repository existence and check access permissions."""
+    repo = validate_repository(repo)
+    url = f"https://api.github.com/repos/{repo}"
+    request = Request(url, headers=get_github_headers())
+    
+    try:
+        with urlopen(request, timeout=10) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            return {
+                "accessible" : True,
+                "private": data.get("private", False),
+                "full_name" : data.get("full_name", repo),
+                "permissions" : data.get("permissions", {})
+            }
+    except HTTPError as error:
+        if error.code == 404:
+            raise RuntimeError(
+                f"Repository '{repo}' not found or is private. "
+                "If private, ensure GITHUB_TOKEN is set with correct permissions."
+            ) from error
+        elif error.code == 401:
+            raise RuntimeError(
+                "Unauthorized: Invalid GITHUB_TOKEN provided for repository access."
+            ) from error
+        else:
+            handle_github_http_error(error, f"Access check failed for repository '{repo}'")
+    except URLError as error:
+        raise RuntimeError("Could not connect to GitHub API to check repository access.") from error
+        

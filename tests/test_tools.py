@@ -1,6 +1,6 @@
 from tools import list_failed_builds, get_deploy_status
 import pytest
-from tools.github_actions import get_github_headers, handle_github_http_error
+from tools.github_actions import get_github_headers, handle_github_http_error, check_repository_access
 from urllib.error import HTTPError
 from unittest.mock import patch, MagicMock
 
@@ -62,3 +62,19 @@ def test_handle_github_http_error_404():
     error = HTTPError(url="", code=404, msg="Not Found", hdrs={}, fp=None)
     with pytest.raises(RuntimeError, match="HTTP 404 Not Found"):
         handle_github_http_error(error)
+        
+def test_check_repository_access_success(monkeypatch):
+  mock_response = MagicMock()
+  mock_response.read.return_value = b'{"private": false, "full_name": "owner/repo"}'
+  mock_response.__enter__.return_value = mock_response
+
+  with patch("tools.github_actions.urlopen", return_value=mock_response):
+    result = check_repository_access("owner/repo")
+    assert result["accessible"] is True
+    assert result["private"] is False
+    assert result["full_name"] == "owner/repo"
+def test_check_repository_access_404_not_found():
+    error = HTTPError(url="", code=404, msg="Not Found", hdrs={}, fp=None)
+    with patch("tools.github_actions.urlopen", side_effect=error):
+        with pytest.raises(RuntimeError, match="Repository 'owner/repo' not found or is private"):
+            check_repository_access("owner/repo")

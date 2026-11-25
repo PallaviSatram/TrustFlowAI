@@ -1,5 +1,8 @@
 import logging
-from tools.github_actions import validate_repository
+from tools.github_actions import(
+    validate_repository, 
+    check_repository_access, 
+)
 
 from understand_request import understand_request
 from tools.workflow_analysis import analyze_latest_failed_workflow
@@ -93,9 +96,21 @@ def handle_request(user_request, repo = "PallaviSatram/TrustFlowAI"):
         if action in {"analyze_latest_failed_workflow",
         "get_recent_workflow_runs"}:
             repo = validate_repository(repo)
+            repository_access = check_repository_access(repo)
+            
+            if not repository_access.get("accessible"):
+                print("\nRepository access could not be verified")
+                return
+            logger.info(
+                "Repository access verified: %s",
+                repository_access["full_name"]
+            )
+            
             tool_result = tool_function(repo)
+            
         else:
             tool_result = tool_function(service)
+            
     except (ValueError, RuntimeError):
         logger.exception("Tool execution failed for action: %s", action)
         print("\nCould not complete the request. Please check the service or try again later.")
