@@ -44,7 +44,16 @@ def test_invalid_json_does_not_execute_tool(monkeypatch, capsys):
     class FakeClient:
         models = FakeModels()
 
-    monkeypatch.setattr(understand_request, "client", FakeClient())
+    monkeypatch.setattr(
+        understand_request,
+        "client",
+        FakeClient())
+
+    monkeypatch.setattr(
+        app,
+        "select_tool_manually",
+        lambda: None,
+    )
 
     def unexpected_tool_call(service=None):
         raise AssertionError("The tool should not have been executed!")
@@ -58,7 +67,9 @@ def test_invalid_json_does_not_execute_tool(monkeypatch, capsys):
     app.handle_request("Show me failed builds")
     
     output = capsys.readouterr().out
-    assert "Could not understand the AI response" in output
+    
+    assert "Gemini request identification failed" in output
+    # assert "Invalid JSON response" in output
 
 def test_gemini_api_failure_is_handled(monkeypatch, capsys):
     def simulate_api_failure(**kwargs):
@@ -72,6 +83,12 @@ def test_gemini_api_failure_is_handled(monkeypatch, capsys):
         models = FakeModels()
 
     monkeypatch.setattr(understand_request, "client", FakeClient())
+    
+    monkeypatch.setattr(
+        app,
+        "select_tool_manually",
+        lambda: None,
+    )
 
     def unexpected_tool_call(service=None):
         raise AssertionError("The tool should not have been executed!")
@@ -85,8 +102,10 @@ def test_gemini_api_failure_is_handled(monkeypatch, capsys):
     app.handle_request("Show me failed builds")
 
     output = capsys.readouterr().out
-    assert "Could not get a response from Gemini" in output
-
+    
+    assert "Gemini request identification failed" in output
+    assert "Gemini API request failed" in output
+    
 def test_tool_execution_is_logged(monkeypatch, caplog):
     monkeypatch.setattr(
         app,

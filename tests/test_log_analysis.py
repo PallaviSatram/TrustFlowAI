@@ -46,7 +46,7 @@ def test_analyze_failed_job_returns_explanation(monkeypatch):
     monkeypatch.setattr(
         log_analysis,
         "get_workflow_job_logs",
-        lambda job_id, repo: "ERROR: Connection refused",
+        lambda job_id, repo, access_token=None: "ERROR: Connection refused",
     )
     monkeypatch.setattr(
         log_analysis,
@@ -69,7 +69,7 @@ def test_analyze_failed_job_returns_explanation(monkeypatch):
     }
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = log_analysis.analyze_job_logs(job, repo)
+    result = log_analysis.analyze_job_logs(job, repo, access_token=None)
 
     assert result["needs_analysis"] is True
     assert "ERROR: Connection refused" in result["context"]
@@ -83,7 +83,7 @@ def test_analyze_successful_warning_does_not_call_gemini(monkeypatch):
     monkeypatch.setattr(
         log_analysis,
         "get_workflow_job_logs",
-        lambda job_id, repo: "WARNING: Deprecated configuration",
+        lambda job_id, repo, access_token=None: "WARNING: Deprecated configuration",
     )
 
     def unexpected_gemini_call(job, context):
@@ -101,7 +101,7 @@ def test_analyze_successful_warning_does_not_call_gemini(monkeypatch):
     }
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = log_analysis.analyze_job_logs(job, repo)
+    result = log_analysis.analyze_job_logs(job, repo, access_token=None)
 
     assert result["needs_analysis"] is False
     assert result["context"] is None
@@ -114,7 +114,7 @@ def test_analyze_job_preserves_job_metadata(monkeypatch):
     monkeypatch.setattr(
         log_analysis,
         "get_workflow_job_logs",
-        lambda job_id, repo: "All checks passed",
+        lambda job_id, repo, access_token=None: "All checks passed",
     )
 
     job = {
@@ -125,7 +125,7 @@ def test_analyze_job_preserves_job_metadata(monkeypatch):
     }
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = log_analysis.analyze_job_logs(job, repo)
+    result = log_analysis.analyze_job_logs(job, repo, access_token=None)
 
     assert result["job_id"] == 125
     assert result["job_name"] == "unit-tests"
@@ -136,7 +136,7 @@ def test_analyze_failed_job_includes_failure_category(monkeypatch):
     monkeypatch.setattr(
         log_analysis,
         "get_workflow_job_logs",
-        lambda job_id, repo : "ERROR: Connection timed out"
+        lambda job_id, repo, access_token=None : "ERROR: Connection timed out"
     )
 
     monkeypatch.setattr(
@@ -160,7 +160,7 @@ def test_analyze_failed_job_includes_failure_category(monkeypatch):
     }
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = log_analysis.analyze_job_logs(job, repo)
+    result = log_analysis.analyze_job_logs(job, repo, access_token=None)
 
     assert result["earliest_detected_category"] == "Infrastructure / Network"
     assert result["root_cause_category"] == "Infrastructure / Network"
@@ -173,7 +173,7 @@ def test_analyze_failed_job_passes_classification_to_gemini(monkeypatch):
     monkeypatch.setattr(
         log_analysis,
         "get_workflow_job_logs",
-        lambda job_id, repo: (
+        lambda job_id, repo, access_token=None: (
             "ModuleNotFoundError: No module named 'requests'"
         ),
     )
@@ -204,7 +204,7 @@ def test_analyze_failed_job_passes_classification_to_gemini(monkeypatch):
     }
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = log_analysis.analyze_job_logs(job, repo)
+    result = log_analysis.analyze_job_logs(job, repo, access_token=None)
 
     assert captured["classification"]["earliest_detected_category"] == "Dependency"
 
@@ -217,3 +217,112 @@ def test_analyze_failed_job_passes_classification_to_gemini(monkeypatch):
         result["explanation"]["likely_cause"]
         == "Missing Python dependency"
     )
+
+def test_analyze_failed_job_falls_back_when_gemini_fails(monkeypatch):
+    monkeypatch.setattr(
+        log_analysis,
+        "get_workflow_job_logs",
+        lambda job_id, repo, access_token=None: "ERROR: Connection refused",
+    )
+
+    def mock_gemini_failure(job, context, classification):
+        raise RuntimeError("Gemini API is temporarily unavailable.")
+
+    monkeypatch.setattr(
+        log_analysis,
+        "explain_job_issue",
+        mock_gemini_failure,
+    )
+
+    job = {
+        "job_id": 128,
+        "name": "integration-tests",
+        "status": "completed",
+        "conclusion": "failure",
+    }
+    repo = "PallaviSatram/TrustFlowAI"
+
+    result = log_analysis.analyze_job_logs(
+        job,
+        repo,
+        access_token=None,
+    )
+
+    # The job should still be analyzed.
+    assert result["needs_analysis"] is True
+
+    # Rule-based classification should be preserved.
+    assert result["earliest_detected_category"] == "Infrastructure / Network"
+
+    # Gemini failure should not stop the workflow.
+    assert result["explanation"]["analysis_status"] == "unavailable"
+
+    # Do not claim an AI-confirmed root cause.
+    assert result["root_cause_category"] == "Unknown"
+
+    # Fallback explanation should contain useful information.
+    assert "Gemini analysis is unavailable" in result["explanation"]["likely_cause"]
+    assert "Connection refused" in result["context"]
+    assert result["explanation"]["confidence"] == "low"
+
+def test_analyze_failed_job_falls_back_when_gemini_returns_invalid_response(monkeypatch):
+    monkeypatch.setattr(
+        log_analysis,
+        "get_workflow_job_logs",
+        lambda job_id, repo, access_token=None: "ERROR: Connection refused",
+    )
+
+    def mock_invalid_response(job, context, classification):
+        raise ValueError("Gemini returned an invalid log analysis response.")
+
+    monkeypatch.setattr(
+        log_analysis,
+        "explain_job_issue",
+        mock_invalid_response,
+    )
+
+    job = {
+        "job_id": 129,
+        "name": "integration-tests",
+        "status": "completed",
+        "conclusion": "failure",
+    }
+
+    result = log_analysis.analyze_job_logs(
+        job,
+        "PallaviSatram/TrustFlowAI",
+        access_token=None,
+    )
+
+    assert result["needs_analysis"] is True
+    assert result["explanation"]["analysis_status"] == "unavailable"
+    assert result["root_cause_category"] == "Unknown"
+    assert result["earliest_detected_category"] == "Infrastructure / Network"
+    assert result["explanation"]["confidence"] == "low"
+
+def test_analyze_failed_job_falls_back_when_gemini_client_is_missing(monkeypatch):
+    monkeypatch.setattr(
+        log_analysis,
+        "get_workflow_job_logs",
+        lambda job_id, repo, access_token=None: "ERROR: Connection refused",
+    )
+
+    monkeypatch.setattr(log_analysis, "client", None)
+
+    job = {
+        "job_id": 130,
+        "name": "integration-tests",
+        "status": "completed",
+        "conclusion": "failure",
+    }
+
+    result = log_analysis.analyze_job_logs(
+        job,
+        "PallaviSatram/TrustFlowAI",
+        access_token=None,
+    )
+
+    assert result["needs_analysis"] is True
+    assert result["explanation"]["analysis_status"] == "unavailable"
+    assert result["root_cause_category"] == "Unknown"
+    assert result["explanation"]["confidence"] == "low"

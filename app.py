@@ -49,20 +49,96 @@ def normalize_service(service):
     return aliases.get(service, service)
 
 
-def handle_request(user_request, repo = "PallaviSatram/TrustFlowAI"):
+def select_tool_manually():
+    """Allow the user to select a tool when Gemini cannot identify the request."""
+
+    print("\nGemini request identification is unavailable.")
+    print("Please select an operation manually:\n")
+
+    options = {
+        "1": (
+            "list_failed_builds",
+            "List Failed Builds",
+            "Display failed builds from the available build data.",
+        ),
+        "2": (
+            "get_deploy_status",
+            "Check Deployment Status",
+            "Check the deployment status of a service.",
+        ),
+        "3": (
+            "get_recent_workflow_runs",
+            "View Recent Workflow Runs",
+            "Display recent GitHub Actions workflow runs.",
+        ),
+        "4": (
+            "analyze_latest_failed_workflow",
+            "Analyze Latest Failed Workflow",
+            "Analyze the latest failed GitHub Actions workflow.",
+        ),
+    }
+
+    for number, (_, title, description) in options.items():
+        print(f"{number}. {title}")
+        print(f"   {description}\n")
+
+    print("0. Cancel")
+
+    while True:
+        choice = input("Enter your choice (0-4): ").strip()
+
+        if choice == "0":
+            print("\nManual tool selection cancelled.")
+            return None
+
+        if choice not in options:
+            print("Invalid choice. Please enter a number from 0 to 4.")
+            continue
+
+        action = options[choice][0]
+        service = None
+
+        if action == "get_deploy_status":
+            while True:
+                service_input = input(
+                    "\nEnter service (payment-service/user-service): "
+                ).strip()
+
+                service = normalize_service(service_input)
+
+                if service in ALLOWED_SERVICES:
+                    break
+
+                print(
+                    "Invalid service. Please enter payment-service "
+                    "or user-service."
+                )
+
+        return {
+            "action": action,
+            "service": service,
+        }
+
+
+
+def handle_request(
+    user_request,
+    repo = "PallaviSatram/TrustFlowAI", access_token=None
+    ):
     """Validate the AI result and run the appropriate Python tool."""
     
     logger.info("Processing a developer request.")
     try:
         result = understand_request(user_request)
     # represents a failed API Request
-    except RuntimeError as error:
-        print(f"\nCould not get a response from Gemini: {error}")
-        return
-    # represents an Invalid JSON response
-    except ValueError as error:
-        print(f"\nCould not understand the AI response: {error}")
-        return
+    except (RuntimeError, ValueError) as error:
+        print("\nGemini request identification failed.")
+        print(f"Reason: {error}")
+
+        result = select_tool_manually()
+
+        if result is None:
+            return
 
     try:
         validated_result = RequestResult.model_validate(result)
@@ -96,7 +172,7 @@ def handle_request(user_request, repo = "PallaviSatram/TrustFlowAI"):
         if action in {"analyze_latest_failed_workflow",
         "get_recent_workflow_runs"}:
             repo = validate_repository(repo)
-            repository_access = check_repository_access(repo)
+            repository_access = check_repository_access(repo, access_token=access_token)
             
             if not repository_access.get("accessible"):
                 print("\nRepository access could not be verified")
@@ -106,7 +182,7 @@ def handle_request(user_request, repo = "PallaviSatram/TrustFlowAI"):
                 repository_access["full_name"]
             )
             
-            tool_result = tool_function(repo)
+            tool_result = tool_function(repo, access_token=access_token)
             
         else:
             tool_result = tool_function(service)
@@ -231,7 +307,12 @@ def handle_request(user_request, repo = "PallaviSatram/TrustFlowAI"):
                 print("\nNo AI explanation available.")
                 continue
 
-            print("\nAI Root-Cause Analysis:")
+            if explanation.get("analysis_status") == "unavailable":
+                print("\nAI Analysis Unavailable")
+                print("Showing rule-based fallback results instead.")
+            else:
+                print("\nAI Root-Cause Analysis:")
+
             print(f"Likely Cause : {explanation['likely_cause']}")
 
             print("\nEvidence:")

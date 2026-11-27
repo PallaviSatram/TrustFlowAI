@@ -42,12 +42,12 @@ def test_latest_failed_workflow_is_analyzed(monkeypatch):
     monkeypatch.setattr(
         workflow_analysis,
         "get_recent_workflow_runs",
-        lambda repo: fake_runs,
+        lambda repo, access_token=None: fake_runs,
     )
 
     requested_run_ids = []
 
-    def fake_get_workflow_jobs(run_id, repo):
+    def fake_get_workflow_jobs(run_id, repo, access_token=None):
         requested_run_ids.append(run_id)
         return fake_jobs
 
@@ -59,7 +59,7 @@ def test_latest_failed_workflow_is_analyzed(monkeypatch):
 
     analyzed_jobs = []
 
-    def fake_analyze_job_logs(job, repo):
+    def fake_analyze_job_logs(job, repo, access_token=None):
         analyzed_jobs.append(job)
         return analyzed_job
 
@@ -84,7 +84,7 @@ def test_no_failed_workflow_returns_helpful_message(monkeypatch):
     monkeypatch.setattr(
         workflow_analysis,
         "get_recent_workflow_runs",
-        lambda repo: [
+        lambda repo, access_token=None: [
             {
                 "run_id": 201,
                 "status": "completed",
@@ -98,7 +98,7 @@ def test_no_failed_workflow_returns_helpful_message(monkeypatch):
         ],
     )
 
-    def unexpected_job_call(run_id, repo):
+    def unexpected_job_call(run_id, repo, access_token=None):
         pytest.fail("Jobs should not be fetched when no failed workflow exists")
 
     monkeypatch.setattr(
@@ -108,7 +108,7 @@ def test_no_failed_workflow_returns_helpful_message(monkeypatch):
     )
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = workflow_analysis.analyze_latest_failed_workflow(repo)
+    result = workflow_analysis.analyze_latest_failed_workflow(repo, access_token=None)
 
     assert result["workflow"] is None
     assert result["jobs"] == []
@@ -118,7 +118,7 @@ def test_workflow_jobs_are_filtered_before_analysis(monkeypatch):
     monkeypatch.setattr(
         workflow_analysis,
         "get_recent_workflow_runs",
-        lambda repo: [
+        lambda repo, access_token=None: [
             {
                 "run_id": 303,
                 "status": "completed",
@@ -148,12 +148,12 @@ def test_workflow_jobs_are_filtered_before_analysis(monkeypatch):
     monkeypatch.setattr(
         workflow_analysis,
         "get_workflow_jobs",
-        lambda run_id, repo: fake_jobs,
+        lambda run_id, repo, access_token=None: fake_jobs,
     )
 
     analyzed_job_names = []
 
-    def fake_analyze_job_logs(job, repo):
+    def fake_analyze_job_logs(job, repo, access_token=None):
         analyzed_job_names.append(job["name"])
         return {"job_name": job["name"]}
 
@@ -164,7 +164,7 @@ def test_workflow_jobs_are_filtered_before_analysis(monkeypatch):
     )
     repo = "PallaviSatram/TrustFlowAI"
 
-    result = workflow_analysis.analyze_latest_failed_workflow(repo)
+    result = workflow_analysis.analyze_latest_failed_workflow(repo, access_token=None)
 
     assert analyzed_job_names == ["failed-test", "successful-test"]
     assert result["jobs"] == [
@@ -172,3 +172,75 @@ def test_workflow_jobs_are_filtered_before_analysis(monkeypatch):
         {"job_name": "successful-test"},
     ]
 
+
+def test_workflow_continues_when_one_job_analysis_fails(monkeypatch):
+    monkeypatch.setattr(
+        workflow_analysis,
+        "get_recent_workflow_runs",
+        lambda repo, access_token=None: [
+            {
+                "run_id": 404,
+                "status": "completed",
+                "conclusion": "failure",
+            }
+        ],
+    )
+
+    fake_jobs = [
+        {
+            "job_id": 1,
+            "name": "build",
+            "status": "completed",
+            "conclusion": "failure",
+        },
+        {
+            "job_id": 2,
+            "name": "unit-tests",
+            "status": "completed",
+            "conclusion": "failure",
+        },
+        {
+            "job_id": 3,
+            "name": "integration-tests",
+            "status": "completed",
+            "conclusion": "failure",
+        },
+    ]
+
+    monkeypatch.setattr(
+        workflow_analysis,
+        "get_workflow_jobs",
+        lambda run_id, repo, access_token=None: fake_jobs,
+    )
+
+    analyzed_job_ids = []
+
+    def fake_analyze_job_logs(job, repo, access_token=None):
+        analyzed_job_ids.append(job["job_id"])
+
+        if job["job_id"] == 1:
+            raise RuntimeError("Unexpected analysis error")
+
+        return {
+            "job_id": job["job_id"],
+            "job_name": job["name"],
+        }
+
+    monkeypatch.setattr(
+        workflow_analysis,
+        "analyze_job_logs",
+        fake_analyze_job_logs,
+    )
+
+    result = workflow_analysis.analyze_latest_failed_workflow(
+        "PallaviSatram/TrustFlowAI"
+    )
+
+    assert analyzed_job_ids == [1, 2, 3]
+
+    assert result["jobs"] == [
+        {"job_id": 2, "job_name": "unit-tests"},
+        {"job_id": 3, "job_name": "integration-tests"},
+    ]
+
+    assert len(result["jobs"]) == 2

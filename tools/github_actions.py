@@ -29,13 +29,17 @@ def validate_repository(repo):
     return repo
 
 
-def get_github_headers():
-    """Generate standardized GitHub API headers, injecting token if present."""
+def get_github_headers(access_token=None):
+    """Generate GitHub API headers using the supplied user access token."""
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "TrustFlowAI",
     }
-    token = os.getenv("GITHUB_TOKEN")
+    token = (
+        access_token
+        if access_token is not None
+        else os.getenv("GITHUB_TOKEN")
+        )
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -66,11 +70,14 @@ def handle_github_http_error(error, context_message="GitHub API request failed")
         ) from error
 
 
-def get_recent_workflow_runs(repo, service=None):
+def get_recent_workflow_runs(repo, service=None, access_token=None):
     """Fetch recent workflow runs for a repository."""
     repo = validate_repository(repo)
     url = f"https://api.github.com/repos/{repo}/actions/runs?per_page=10"
-    request = Request(url, headers=get_github_headers())
+    request = Request(
+        url, 
+        headers=get_github_headers(access_token)
+        )
     
     try:
         with urlopen(request, timeout=10) as response:
@@ -93,7 +100,7 @@ def get_recent_workflow_runs(repo, service=None):
     return runs
         
 
-def get_workflow_jobs(run_id, repo):
+def get_workflow_jobs(run_id, repo, access_token=None):
     """Fetch jobs for a specific GitHub Actions workflow run."""
     repo = validate_repository(repo)
     
@@ -101,7 +108,10 @@ def get_workflow_jobs(run_id, repo):
         raise ValueError("run_id must be a positive integer.")
     
     url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
-    request = Request(url, headers=get_github_headers())
+    request = Request(
+        url,
+        headers=get_github_headers(access_token)
+        )
     
     try:
         with urlopen(request, timeout=10) as response:
@@ -125,7 +135,7 @@ def get_workflow_jobs(run_id, repo):
     return jobs
 
 
-def get_workflow_job_logs(job_id, repo):
+def get_workflow_job_logs(job_id, repo, access_token=None):
     """Retrieve plain-text logs for a GitHub Actions job."""
     repo = validate_repository(repo)
     
@@ -133,7 +143,10 @@ def get_workflow_job_logs(job_id, repo):
         raise ValueError("job_id must be a positive integer.")
     
     url = f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs"
-    request = Request(url, headers=get_github_headers())
+    request = Request(
+        url,
+        headers=get_github_headers(access_token)
+        )
     
     class NoRedirectHandler(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -167,11 +180,14 @@ def get_workflow_job_logs(job_id, repo):
     
     return logs
 
-def check_repository_access(repo):
+def check_repository_access(repo, access_token=None):
     """Verify repository existence and check access permissions."""
     repo = validate_repository(repo)
     url = f"https://api.github.com/repos/{repo}"
-    request = Request(url, headers=get_github_headers())
+    request = Request(
+        url, 
+        headers=get_github_headers(access_token)
+        )
     
     try:
         with urlopen(request, timeout=10) as response:

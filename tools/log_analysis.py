@@ -86,10 +86,14 @@ def should_analyze_job(job, logs):
 
 
 
-def analyze_job_logs(job, repo):
+def analyze_job_logs(job, repo, access_token=None):
     """Retrieve and extract log context when a job needs analysis."""
 
-    logs = get_workflow_job_logs(job["job_id"], repo)
+    logs = get_workflow_job_logs(
+        job["job_id"],
+        repo,
+        access_token=access_token
+    )
 
     result = {
         "job_id": job["job_id"],
@@ -121,12 +125,38 @@ def analyze_job_logs(job, repo):
     result["matched_indicators"] = classification["matched_indicators"]
 
     # Ask Gemini to independently determine the root cause.
-    explanation = explain_job_issue(
-        job,
-        context,
-        classification,
-    )
+    try:
+        explanation = explain_job_issue(
+            job,
+            context,
+            classification,
+        )
+        explanation["analysis_status"] = "completed"
+    except (RuntimeError, ValueError) as error:
+        # Gemini is unavailable or returned an invalid response.
+        # Preserve the rule-based analysis instead of stopping the workflow.
 
+        explanation = {
+            "likely_cause": (
+                "Gemini analysis is unavailable. "
+                "No AI-generated root cause could be determined."
+            ),
+            "root_cause_category": "Unknown",
+            "secondary_errors": [],
+            "evidence": (
+                f"Rule-based earliest detected category: "
+                f"{classification['earliest_detected_category']}. "
+                f"Matched indicators: "
+                f"{classification['matched_indicators']}"
+            ),
+            "suggested_fix": (
+                "Review the extracted failure context and matched "
+                "indicators. Retry AI analysis later."
+            ),
+            "confidence": "low",
+            "analysis_status": "unavailable",
+        }
+        
     result["explanation"] = explanation
     result["root_cause_category"] = explanation["root_cause_category"]
 
